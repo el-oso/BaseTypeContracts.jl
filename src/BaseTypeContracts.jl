@@ -25,6 +25,8 @@ the core `Base` abstract types so you don't have to write them yourself:
 | `Logging.AbstractLogger` | log sink     |
 | `AbstractDisplay`    | display sink     |
 | `Base.AbstractPattern` | text matching  |
+| `AbstractMatch`      | pattern match    |
+| `Ref`                | dereferencing (optional methods and invariants) |
 | `Exception`          | error reporting (invariants only) |
 | `Random.AbstractRNG` | random streams (invariants only) |
 | `Iterable` (marker)  | iteration        |
@@ -60,7 +62,7 @@ module BaseTypeContracts
 using Reexport
 @reexport using TypeContracts
 import Base: AbstractLock, AbstractPattern
-using Logging: AbstractLogger, LogLevel, handle_message, shouldlog, min_enabled_level, catch_exceptions
+using Logging: AbstractLogger, Info, LogLevel, handle_message, shouldlog, min_enabled_level, catch_exceptions
 using Random: AbstractRNG
 
 export Iterable, all_implements
@@ -85,7 +87,7 @@ const BASE_ABSTRACT_TYPES = (
     Number, Real, AbstractFloat, Integer,
     AbstractChar, IO, AbstractChannel,
     AbstractRange, AbstractLock, AbstractLogger,
-    AbstractDisplay, AbstractPattern, Exception, AbstractRNG,
+    AbstractDisplay, AbstractPattern, AbstractMatch, Ref, Exception, AbstractRNG,
 )
 
 """
@@ -192,6 +194,13 @@ end
     length(::Self)
 end
 
+@invariants AbstractString begin
+    "eachindex yields valid indices" => x -> all(i -> isvalid(x, i), eachindex(x))
+    "length equals the number of characters" => x -> length(x) == count(_ -> true, x)
+    "length does not exceed ncodeunits" => x -> length(x) <= ncodeunits(x)
+    "String conversion preserves equality" => x -> String(x) == x
+end
+
 @contract Number begin
     +(::Self, ::Self)
     -(::Self, ::Self)
@@ -288,8 +297,13 @@ end
     bytesavailable(::Self)::Int
 end
 
-# No behavioral invariants for IO: read/write mutate state and may block,
-# making them unsafe to test against deepcopy'd objects.
+# Read-only laws: read may block, and a deepcopy of an IOStream or stdout shares its OS
+# handle, so a predicate that wrote to or closed its copy would act on the real stream.
+@invariants IO begin
+    "isopen returns a Bool" => x -> isopen(x) isa Bool
+    :optional
+    "bytesavailable is non-negative" => x -> bytesavailable(x) >= 0
+end
 
 @contract AbstractChannel begin
     put!(::Self, ::Any)
@@ -301,8 +315,14 @@ end
     fetch(::Self)
 end
 
-# No behavioral invariants for AbstractChannel: put!/take! block on
-# empty/full channels, making safe predicate testing impractical.
+# Non-blocking laws only: put!/take! block on full/empty channels, while fetch returns
+# at once from a channel that is ready.
+@invariants AbstractChannel begin
+    "isopen returns a Bool" => x -> isopen(x) isa Bool
+    :optional
+    "isready returns a Bool" => x -> isready(x) isa Bool
+    "a ready channel fetches a value of its eltype" => x -> !isready(x) || fetch(x) isa eltype(x)
+end
 
 @contract AbstractRange begin
     first(::Self)
@@ -325,8 +345,13 @@ end
     islocked(::Self)::Bool
 end
 
-# No behavioral invariants for AbstractLock: lock/unlock have side effects and
-# lock() blocks, making safe predicate testing impractical.
+# lock() can block, so the law uses trylock, on the predicate's own copy of the lock. It
+# is optional because trylock and islocked are.
+@invariants AbstractLock begin
+    :optional
+    "a successful trylock holds the lock until unlock" =>
+        x -> islocked(x) || (trylock(x) && islocked(x) && (unlock(x); !islocked(x)))
+end
 
 # LogLevel (not ::Any) matters here: Base's own loggers (ConsoleLogger, SimpleLogger)
 # declare `level::LogLevel` in their `handle_message`/`shouldlog` methods, which is
@@ -341,21 +366,67 @@ end
     catch_exceptions(::Self)
 end
 
-# No behavioral invariants for AbstractLogger: handle_message has I/O side effects.
+# handle_message is left out because it writes to the logger's sink.
+@invariants AbstractLogger begin
+    "min_enabled_level returns a LogLevel" => x -> min_enabled_level(x) isa LogLevel
+    "shouldlog returns a Bool" => x -> shouldlog(x, Info, @__MODULE__, :group, :id) isa Bool
+end
 
 @contract AbstractDisplay begin
     display(::Self, ::Any)
 end
 
-# No behavioral invariants for AbstractDisplay: display has I/O side effects.
+# This law writes to the display's sink: test with a display over a buffer. A copy of
+# `TextDisplay(stdout)` shares the stream and prints to it.
+@invariants AbstractDisplay begin
+    "a display accepting text/plain can display a value" =>
+        x -> !displayable(x, MIME"text/plain"()) || (display(x, "probe"); true)
+end
 
 @contract AbstractPattern begin
     occursin(::Self, ::AbstractString)
     findnext(::Self, ::AbstractString, ::Int)
 end
 
-# No behavioral invariants for AbstractPattern: match semantics are pattern-specific,
-# there's no protocol-level law that holds for every implementer.
+const _PATTERN_PROBES = ("", "a", "abc", "héllo wörld")
+
+# What a pattern matches is its own business, but occursin and findnext must agree on it.
+@invariants AbstractPattern begin
+    "occursin agrees with findnext" => x -> all(_PATTERN_PROBES) do s
+        occursin(x, s) == !isnothing(findnext(x, s, firstindex(s)))
+    end
+    "a match lies within the string" => x -> all(_PATTERN_PROBES) do s
+        r = findnext(x, s, firstindex(s))
+        isnothing(r) || (first(r) >= firstindex(s) && last(r) <= lastindex(s))
+    end
+end
+
+@contract AbstractMatch begin
+    getindex(::Self, ::Int)
+    keys(::Self)
+    length(::Self)
+    :optional
+    iterate(::Self)
+    haskey(::Self, ::Int)
+end
+
+@invariants AbstractMatch begin
+    "length equals the number of keys" => x -> length(x) == length(keys(x))
+    "every key can be indexed" => x -> all(k -> (x[k]; true), keys(x))
+end
+
+# The methods are optional because Ptr and CFunction are Refs with no getindex. An empty
+# subtype therefore satisfies the contract; only the invariant calls the method. On a Ptr
+# it reports a MethodError and never dereferences.
+@contract Ref begin
+    :optional
+    getindex(::Self)
+    setindex!(::Self, ::Any)
+end
+
+@invariants Ref begin
+    "dereferencing gives a value of the element type" => x -> x[] isa eltype(x)
+end
 
 # Exception: `showerror(io, ex)` has a generic fallback for any `::Any`, so a
 # structural contract would always pass vacuously — invariants-only, same as

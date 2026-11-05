@@ -21,6 +21,15 @@ contracts and behavioral invariants, so you don't have to write them yourself.
 | `AbstractChar`    | code point       | `Char`                  |
 | `IO`              | byte I/O         | `IOBuffer`              |
 | `AbstractChannel` | messaging        | `Channel{Int}`          |
+| `AbstractRange`   | stepped sequence | `UnitRange{Int}`        |
+| `Base.AbstractLock` | mutual exclusion | `ReentrantLock`       |
+| `Logging.AbstractLogger` | log sink  | `ConsoleLogger`         |
+| `AbstractDisplay` | display sink     | `TextDisplay`           |
+| `Base.AbstractPattern` | text matching | `Regex`               |
+| `AbstractMatch`   | pattern match    | `RegexMatch`            |
+| `Ref`             | dereferencing (optional methods) | `Base.RefValue{Int}` |
+| `Exception`       | error reporting (invariants only) | `ErrorException` |
+| `Random.AbstractRNG` | random streams (invariants only) | `Xoshiro`    |
 | `Iterable`        | iteration        | queried explicitly      |
 
 ## Installation
@@ -73,6 +82,10 @@ test_behavior(Vector{Int}, AbstractArray, [[1, 2, 3], Int[]])
 test_behavior(Int, Number, [0, 1, -5, 42])
 # checks x + zero(x) == x and x * one(x) == x
 ```
+
+A structural pass does not prove much for `Number`, `Real` and `Integer`: Base's promotion
+fallbacks answer `hasmethod` for any subtype, so an empty `struct N <: Number end` satisfies
+`implements(N, Number)` even though `N() + N()` throws. `test_behavior` catches it.
 
 ### The iteration marker
 

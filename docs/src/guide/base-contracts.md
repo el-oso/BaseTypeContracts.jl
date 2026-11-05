@@ -1,8 +1,7 @@
 # The Base Contracts
 
-Loading BaseTypeContracts registers one structural contract per Base abstract type,
-and behavioral invariants for most of them. This page lists exactly what each
-requires. Mandatory methods must exist (and, where annotated, return the declared
+Loading BaseTypeContracts registers structural contracts and behavioral invariants
+for the Base abstract types. This page lists exactly what each requires. Mandatory methods must exist (and, where annotated, return the declared
 type); optional methods are reported by `describe` but never cause a failure.
 
 You can always inspect a contract at the REPL:
@@ -46,24 +45,33 @@ for full details.
 | `AbstractArray` | `size`, `getindex`, `length` | `setindex!`, `similar`, `axes` | `length == prod(size)`; eachindex covers length |
 | `AbstractDict` | `getindex`, `keys`, `values`, `haskey`, `length`, `iterate` | `setindex!` | length == #keys; every key present |
 | `AbstractSet` | `in`, `length`, `iterate` | `push!`, `union`, `intersect` | elements are members; length == element count |
-| `AbstractString` | `ncodeunits`, `codeunit`, `isvalid`, `iterate` (×2) | `length` | — |
+| `AbstractString` | `ncodeunits`, `codeunit`, `isvalid`, `iterate` (×2) | `length` | `eachindex` indices are valid; `length` == character count; `length ≤ ncodeunits`; `String(x) == x` |
 | `Number` | `+`, `-`, `*`, `zero`, `one` | `/`, `abs` | `x + zero(x) == x`; `x * one(x) == x` |
 | `Real` | `<`, `rem`, `mod` | — | `<` is irreflexive |
 | `AbstractFloat` | — (inherits `Real`) | — | NaN ≠ itself; `isfinite` consistency |
 | `Integer` | `&`, `\|`, `xor`, `~`, `div` | — | `&` idempotent; `~~x == x` |
 | `AbstractChar` | `codepoint :: Integer` | — | `0 ≤ codepoint ≤ 0x10FFFF` |
-| `IO` | `read(::UInt8)`, `write(::UInt8)`, `isopen`, `close` | `flush`, `eof`, `bytesavailable` | — |
-| `AbstractChannel` | `put!`, `take!`, `isopen`, `close` | `isready`, `fetch` | — |
+| `IO` | `read(::UInt8)`, `write(::UInt8)`, `isopen`, `close` | `flush`, `eof`, `bytesavailable` | `isopen` returns a `Bool`; optional: `bytesavailable ≥ 0` |
+| `AbstractChannel` | `put!`, `take!`, `isopen`, `close` | `isready`, `fetch` | `isopen` returns a `Bool`; optional: `isready` returns a `Bool`, a ready channel fetches its `eltype` |
 | `AbstractRange` | `first`, `last`, `step` | — | step matches consecutive elements; first/last bound the range |
-| `Base.AbstractLock` | `lock`, `unlock` | `trylock`, `islocked` | — |
-| `Logging.AbstractLogger` | `handle_message`, `shouldlog`, `min_enabled_level` | `catch_exceptions` | — |
-| `AbstractDisplay` | `display` | — | — |
-| `Base.AbstractPattern` | `occursin`, `findnext` | — | — |
+| `Base.AbstractLock` | `lock`, `unlock` | `trylock`, `islocked` | optional: a successful `trylock` holds the lock until `unlock` |
+| `Logging.AbstractLogger` | `handle_message`, `shouldlog`, `min_enabled_level` | `catch_exceptions` | `min_enabled_level` returns a `LogLevel`; `shouldlog` returns a `Bool` |
+| `AbstractDisplay` | `display` | — | a display accepting `text/plain` can display a value |
+| `Base.AbstractPattern` | `occursin`, `findnext` | — | `occursin` agrees with `findnext`; a match lies within the string |
+| `AbstractMatch` | `getindex(::Int)`, `keys`, `length` | `iterate`, `haskey` | `length` == #keys; every key can be indexed |
+| `Ref` | — | `getindex`, `setindex!` | `x[] isa eltype(x)` |
 | `Exception` | — *(invariants only — structural check is vacuous)* | — | `showerror` produces a `String` |
 | `Random.AbstractRNG` | — *(invariants only — structural check is vacuous)* | — | equal states produce equal streams |
 | `Iterable` *(marker)* | `iterate` | `length` | iterate returns `nothing` or 2-tuple |
 
 Each level of the numeric hierarchy (`Number` → `Real` → `AbstractFloat`/`Integer`) adds only what is new at that level. Checking `Float64` covers `Number`, `Real`, and `AbstractFloat` contracts; checking `Int64` covers `Number`, `Real`, and `Integer`. The detailed sections below give the exact method signatures.
+
+!!! warning "A structural pass does not prove much for `Number`, `Real` and `Integer`"
+    Base defines promotion fallbacks for their methods, so `hasmethod` finds a method for
+    any subtype. A subtype with no methods of its own satisfies all three contracts, and
+    `implements` returns `true` even though `x + x` throws. Fallbacks also answer some
+    methods of other contracts, such as `getindex` on `AbstractArray` and `read` on `IO`.
+    Use `test_behavior` with real objects to find out whether a type implements its protocol.
 
 ## `AbstractArray` — indexing
 
@@ -136,6 +144,13 @@ Invariants:
     length(::Self)
 end
 ```
+
+Invariants:
+
+- every index from `eachindex` is valid
+- `length` equals the number of characters
+- `length` does not exceed `ncodeunits`
+- conversion to `String` preserves equality
 
 ## `Number` — arithmetic
 
@@ -230,7 +245,15 @@ Invariants:
 end
 ```
 
-No behavioral invariants: `read` and `write` mutate stream state and are unsafe to test with deep-copied objects.
+Invariants:
+
+- `isopen` returns a `Bool`
+- optional: `bytesavailable` is non-negative
+
+These only read the stream's state. `read` can block, and a `deepcopy` of an `IOStream` or
+`stdout` shares its OS handle, so a predicate that wrote to or closed its copy would act on
+the real stream. Test objects must be initialized: `isopen(Pipe())` throws until the pipe
+is linked.
 
 ## `AbstractChannel` — concurrent messaging
 
@@ -246,7 +269,13 @@ No behavioral invariants: `read` and `write` mutate stream state and are unsafe 
 end
 ```
 
-No behavioral invariants: `put!` and `take!` may block, making predicate testing impractical.
+Invariants:
+
+- `isopen` returns a `Bool`
+- optional: `isready` returns a `Bool`
+- optional: a ready channel fetches a value of its `eltype`
+
+None of these block. `put!` and `take!` are left out because they can.
 
 ## `AbstractRange` — stepped sequence
 
@@ -278,8 +307,12 @@ Invariants:
 end
 ```
 
-No behavioral invariants: `lock`/`unlock` have side effects and `lock` blocks,
-making predicate testing impractical.
+Invariants:
+
+- optional: a successful `trylock` holds the lock until `unlock`
+
+The law uses `trylock` because `lock` can block, and it runs on the predicate's own copy of
+the lock. It is optional because `trylock` and `islocked` are.
 
 ## `Logging.AbstractLogger` — log sink
 
@@ -299,7 +332,12 @@ implement the protocol correctly.
 end
 ```
 
-No behavioral invariants: `handle_message` has I/O side effects.
+Invariants:
+
+- `min_enabled_level` returns a `LogLevel`
+- `shouldlog` returns a `Bool`
+
+`handle_message` is left out because it writes to the logger's sink.
 
 ## `AbstractDisplay` — display sink
 
@@ -309,7 +347,13 @@ No behavioral invariants: `handle_message` has I/O side effects.
 end
 ```
 
-No behavioral invariants: `display` has I/O side effects.
+Invariants:
+
+- a display accepting `text/plain` can display a value
+
+This writes to the display's sink, so test with a display over a buffer, such as
+`TextDisplay(IOBuffer())`. A copy of `TextDisplay(stdout)` shares the stream and prints to
+it. A display that does not accept `text/plain` passes without being called.
 
 ## `Base.AbstractPattern` — text matching
 
@@ -323,8 +367,49 @@ No behavioral invariants: `display` has I/O side effects.
 end
 ```
 
-No behavioral invariants: match semantics are pattern-specific — there's no
-protocol-level law that holds for every implementer.
+Invariants, checked on a few sample strings:
+
+- `occursin` agrees with `findnext`
+- a match lies within the string
+
+## `AbstractMatch` — pattern match
+
+```julia
+@contract AbstractMatch begin
+    getindex(::Self, ::Int)
+    keys(::Self)
+    length(::Self)
+    :optional
+    iterate(::Self)
+    haskey(::Self, ::Int)
+end
+```
+
+Invariants:
+
+- `length` equals the number of keys
+- every key can be indexed
+
+`RegexMatch` is the only subtype in Base, and Base does not document an `AbstractMatch`
+interface, so this contract follows what `RegexMatch` provides.
+
+## `Ref` — dereferencing
+
+```julia
+@contract Ref begin
+    :optional
+    getindex(::Self)
+    setindex!(::Self, ::Any)
+end
+```
+
+Invariants:
+
+- dereferencing gives a value of the element type: `x[] isa eltype(x)`
+
+The methods are optional because `Ptr` and `CFunction` are `Ref`s with no `getindex`, so
+every `Ref` satisfies the structural contract and only `test_behavior` can fail. On a `Ptr`
+the invariant reports a `MethodError`; it never dereferences the pointer.
 
 ## `Exception` — error reporting
 

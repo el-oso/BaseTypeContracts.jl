@@ -23,7 +23,7 @@ features:
     details: "Loading the package registers structural contracts and behavioral invariants for the core Base abstract types. No declarations to write yourself."
   - title: Covers the core protocols
     icon: 🧩
-    details: "AbstractArray, AbstractDict, AbstractSet, AbstractString, Number, Real, AbstractFloat, Integer, AbstractChar, IO, AbstractChannel — plus an Iterable marker for the iteration protocol."
+    details: "AbstractArray, AbstractDict, AbstractSet, AbstractString, Number, Real, AbstractFloat, Integer, AbstractChar, IO, AbstractChannel, AbstractRange, AbstractLock, AbstractLogger, AbstractDisplay, AbstractPattern, AbstractMatch, Ref, Exception, AbstractRNG — plus an Iterable marker for the iteration protocol."
   - title: Subtype-aware checking
     icon: 🔎
     details: "The check helper matches via <: so it works with parametric Base types like Vector{Int} and Dict{String,Int}, where a bare-UnionAll registry key would otherwise be missed."
@@ -83,6 +83,15 @@ iteration protocol, operator methods) are written.
 | `AbstractChar`      | code point       | `Char`                  |
 | `IO`                | byte I/O         | `IOBuffer`              |
 | `AbstractChannel`   | messaging        | `Channel{Int}`          |
+| `AbstractRange`     | stepped sequence | `UnitRange{Int}`        |
+| `Base.AbstractLock` | mutual exclusion | `ReentrantLock`         |
+| `Logging.AbstractLogger` | log sink    | `ConsoleLogger`         |
+| `AbstractDisplay`   | display sink     | `TextDisplay`           |
+| `Base.AbstractPattern` | text matching | `Regex`                 |
+| `AbstractMatch`     | pattern match    | `RegexMatch`            |
+| `Ref`               | dereferencing (optional methods) | `Base.RefValue{Int}` |
+| `Exception`         | error reporting (invariants only) | `ErrorException` |
+| `Random.AbstractRNG` | random streams (invariants only) | `Xoshiro`     |
 | [`Iterable`](@ref)  | iteration        | queried explicitly      |
 
 See [The Base Contracts](guide/base-contracts.md) for the exact method and invariant

@@ -65,7 +65,9 @@ BaseTypeContracts.check(Float64)
 ```julia
 BaseTypeContracts.base_contract_types()
 # (AbstractArray, AbstractDict, AbstractSet, AbstractString, Number, Real,
-#  AbstractFloat, Integer, AbstractChar, IO, AbstractChannel)
+#  AbstractFloat, Integer, AbstractChar, IO, AbstractChannel, AbstractRange,
+#  AbstractLock, AbstractLogger, AbstractDisplay, AbstractPattern, AbstractMatch,
+#  Ref, Exception, AbstractRNG)
 ```
 
 ## Behavioral testing — `behavior_passes` and `test_behavior`
